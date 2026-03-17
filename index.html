@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Bounce Ball!</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: linear-gradient(135deg, #1a1a2e, #16213e, #0f3460);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100dvh;
+      overflow: hidden;
+      font-family: 'Arial Rounded MT Bold', Arial, sans-serif;
+      touch-action: none;
+      user-select: none;
+    }
+    #ui {
+      display: flex;
+      gap: 40px;
+      margin-bottom: 12px;
+      z-index: 10;
+    }
+    .stat {
+      text-align: center;
+      color: white;
+    }
+    .stat-label {
+      font-size: clamp(10px, 2.5vw, 13px);
+      opacity: 0.7;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .stat-value {
+      font-size: clamp(22px, 6vw, 36px);
+      font-weight: bold;
+      text-shadow: 0 0 20px rgba(255,255,255,0.5);
+    }
+    #canvas {
+      border-radius: 20px;
+      display: block;
+      cursor: pointer;
+      box-shadow: 0 0 40px rgba(99, 179, 255, 0.3);
+    }
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.75);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      gap: 16px;
+    }
+    #overlay h1 {
+      font-size: clamp(32px, 10vw, 64px);
+      color: white;
+      text-shadow: 0 0 30px rgba(255,200,50,0.8);
+    }
+    #overlay p {
+      font-size: clamp(14px, 4vw, 22px);
+      color: rgba(255,255,255,0.8);
+      text-align: center;
+      padding: 0 20px;
+    }
+    #overlay .score-display {
+      font-size: clamp(20px, 5vw, 32px);
+      color: #ffd700;
+      font-weight: bold;
+    }
+    #start-btn {
+      margin-top: 10px;
+      padding: 16px 48px;
+      font-size: clamp(18px, 5vw, 28px);
+      font-family: inherit;
+      font-weight: bold;
+      background: linear-gradient(135deg, #ff6b35, #f7931e);
+      color: white;
+      border: none;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 6px 24px rgba(255, 107, 53, 0.6);
+      transition: transform 0.1s, box-shadow 0.1s;
+    }
+    #start-btn:active {
+      transform: scale(0.95);
+      box-shadow: 0 3px 12px rgba(255, 107, 53, 0.6);
+    }
+    .hidden { display: none !important; }
+    #combo-toast {
+      position: fixed;
+      top: 20%;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: clamp(20px, 6vw, 36px);
+      font-weight: bold;
+      color: #ffd700;
+      text-shadow: 0 0 20px rgba(255,215,0,0.8);
+      pointer-events: none;
+      z-index: 50;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+  </style>
+</head>
+<body>
+
+<div id="ui">
+  <div class="stat">
+    <div class="stat-label">Score</div>
+    <div class="stat-value" id="score-display">0</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Best</div>
+    <div class="stat-value" id="best-display">0</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Lives</div>
+    <div class="stat-value" id="lives-display">❤️❤️❤️</div>
+  </div>
+</div>
+
+<canvas id="canvas"></canvas>
+<div id="combo-toast"></div>
+
+<div id="overlay">
+  <h1>🎾 Bounce!</h1>
+  <p>Tap or click the ball to keep it in the air!</p>
+  <div class="score-display hidden" id="final-score"></div>
+  <button id="start-btn">Play!</button>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('start-btn');
+const scoreEl = document.getElementById('score-display');
+const bestEl = document.getElementById('best-display');
+const livesEl = document.getElementById('lives-display');
+const finalScoreEl = document.getElementById('final-score');
+const comboToast = document.getElementById('combo-toast');
+
+// ── sizing ──────────────────────────────────────────────────────────────────
+function resize() {
+  const maxW = Math.min(window.innerWidth - 24, 520);
+  const maxH = Math.min(window.innerHeight - 100, 700);
+  canvas.width  = maxW;
+  canvas.height = maxH;
+  if (game.active) repositionBall();
+}
+
+// ── game state ───────────────────────────────────────────────────────────────
+const BALL_RADIUS = 28;
+const BOUNCE_VY   = -16;
+const GRAVITY     =  0.45;
+const MAX_LIVES   = 3;
+
+const game = {
+  active: false,
+  score: 0,
+  best: parseInt(localStorage.getItem('bounceBest') || '0'),
+  lives: MAX_LIVES,
+  combo: 0,
+  ball: { x: 0, y: 0, vx: 0, vy: 0 },
+  particles: [],
+  stars: [],
+};
+
+function repositionBall() {
+  game.ball.x = canvas.width / 2;
+  if (game.ball.y < BALL_RADIUS || game.ball.y > canvas.height - BALL_RADIUS) {
+    game.ball.y = canvas.height * 0.4;
+  }
+}
+
+function initStars() {
+  game.stars = Array.from({ length: 60 }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: Math.random() * 1.8 + 0.4,
+    a: Math.random(),
+    da: (Math.random() - 0.5) * 0.02,
+  }));
+}
+
+function startGame() {
+  game.active = true;
+  game.score  = 0;
+  game.lives  = MAX_LIVES;
+  game.combo  = 0;
+  game.particles = [];
+  game.ball = {
+    x: canvas.width / 2,
+    y: canvas.height * 0.35,
+    vx: (Math.random() - 0.5) * 3,
+    vy: BOUNCE_VY / 2,
+  };
+  overlay.classList.add('hidden');
+  updateHUD();
+  loop();
+}
+
+function endGame() {
+  game.active = false;
+  if (game.score > game.best) {
+    game.best = game.score;
+    localStorage.setItem('bounceBest', game.best);
+  }
+  bestEl.textContent = game.best;
+  finalScoreEl.textContent = `Score: ${game.score}`;
+  finalScoreEl.classList.remove('hidden');
+  overlay.querySelector('h1').textContent = '💥 Game Over!';
+  overlay.querySelector('p').textContent  = 'Keep practising!';
+  startBtn.textContent = 'Play Again!';
+  overlay.classList.remove('hidden');
+}
+
+function updateHUD() {
+  scoreEl.textContent = game.score;
+  bestEl.textContent  = game.best;
+  livesEl.textContent = '❤️'.repeat(game.lives) + '🖤'.repeat(MAX_LIVES - game.lives);
+}
+
+// ── hit detection ─────────────────────────────────────────────────────────────
+function hitBall(px, py) {
+  if (!game.active) return;
+  const b = game.ball;
+  const dx = px - b.x, dy = py - b.y;
+  if (Math.sqrt(dx*dx + dy*dy) > BALL_RADIUS * 1.5) return;
+
+  // bounce up with slight aim toward center
+  b.vy = BOUNCE_VY - game.combo * 0.25;
+  b.vx = (b.x - canvas.width / 2) * 0.03 + (Math.random() - 0.5) * 2;
+
+  game.score++;
+  game.combo++;
+  updateHUD();
+  spawnParticles(b.x, b.y);
+  showCombo();
+}
+
+function showCombo() {
+  if (game.combo < 3) return;
+  const msgs = ['3x Combo! 🔥', '5x Hot!! 🔥🔥', '10x AMAZING!! ⭐', '20x LEGENDARY!! 🌟🌟🌟'];
+  let msg = null;
+  if (game.combo === 3)  msg = msgs[0];
+  if (game.combo === 5)  msg = msgs[1];
+  if (game.combo === 10) msg = msgs[2];
+  if (game.combo === 20) msg = msgs[3];
+  if (!msg) return;
+  comboToast.textContent = msg;
+  comboToast.style.opacity = '1';
+  setTimeout(() => { comboToast.style.opacity = '0'; }, 1200);
+}
+
+// ── particles ─────────────────────────────────────────────────────────────────
+const COLORS = ['#ff6b35','#ffd700','#7ed321','#50e3c2','#bd10e0','#ff4aa8','#4af0ff'];
+function spawnParticles(x, y) {
+  for (let i = 0; i < 14; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = Math.random() * 5 + 2;
+    game.particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      r: Math.random() * 5 + 3,
+      life: 1,
+      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+    });
+  }
+}
+
+// ── ball gradient (changes with combo) ───────────────────────────────────────
+function ballColor() {
+  if (game.combo >= 20) return ['#fff700','#ff6600'];
+  if (game.combo >= 10) return ['#ff4af0','#a020f0'];
+  if (game.combo >= 5)  return ['#ff4444','#ff8800'];
+  if (game.combo >= 3)  return ['#44ff88','#00aaff'];
+  return ['#63b3ff','#1a6bcc'];
+}
+
+// ── draw ──────────────────────────────────────────────────────────────────────
+function draw() {
+  const W = canvas.width, H = canvas.height;
+
+  // background
+  ctx.fillStyle = '#0d1b2a';
+  ctx.fillRect(0, 0, W, H);
+
+  // stars
+  for (const s of game.stars) {
+    s.a += s.da;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${Math.max(0, Math.min(1, s.a))})`;
+    ctx.fill();
+  }
+
+  // floor hint
+  ctx.save();
+  const grd = ctx.createLinearGradient(0, H - 8, 0, H);
+  grd.addColorStop(0, 'rgba(255,80,80,0.6)');
+  grd.addColorStop(1, 'rgba(255,80,80,0)');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, H - 8, W, 8);
+  ctx.restore();
+
+  // particles
+  for (const p of game.particles) {
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ball shadow
+  const b = game.ball;
+  const shadowY = H - 10;
+  const dist = Math.max(0, 1 - (shadowY - b.y) / H);
+  ctx.save();
+  ctx.globalAlpha = dist * 0.4;
+  ctx.beginPath();
+  ctx.ellipse(b.x, shadowY, BALL_RADIUS * 0.9 * dist, 5 * dist, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#000';
+  ctx.fill();
+  ctx.restore();
+
+  // ball
+  const [c1, c2] = ballColor();
+  const grad = ctx.createRadialGradient(b.x - BALL_RADIUS * 0.3, b.y - BALL_RADIUS * 0.3, 2, b.x, b.y, BALL_RADIUS);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.3, c1);
+  grad.addColorStop(1, c2);
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, BALL_RADIUS, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // ball shine
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(b.x - BALL_RADIUS * 0.28, b.y - BALL_RADIUS * 0.28, BALL_RADIUS * 0.22, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.fill();
+  ctx.restore();
+}
+
+// ── physics ───────────────────────────────────────────────────────────────────
+function update() {
+  const b = game.ball;
+  b.vy += GRAVITY;
+  b.x  += b.vx;
+  b.y  += b.vy;
+
+  // wall bounce
+  if (b.x < BALL_RADIUS)  { b.x = BALL_RADIUS;  b.vx = Math.abs(b.vx); }
+  if (b.x > canvas.width - BALL_RADIUS) { b.x = canvas.width - BALL_RADIUS; b.vx = -Math.abs(b.vx); }
+
+  // ceiling
+  if (b.y < BALL_RADIUS) { b.y = BALL_RADIUS; b.vy = Math.abs(b.vy) * 0.5; }
+
+  // floor → lose life
+  if (b.y >= canvas.height - BALL_RADIUS) {
+    b.y  = canvas.height - BALL_RADIUS;
+    b.vy = BOUNCE_VY * 0.6;
+    game.combo = 0;
+    game.lives--;
+    updateHUD();
+    if (game.lives <= 0) { endGame(); return false; }
+  }
+
+  // particles
+  for (const p of game.particles) {
+    p.x    += p.vx;
+    p.y    += p.vy;
+    p.vy   += 0.15;
+    p.life -= 0.04;
+  }
+  game.particles = game.particles.filter(p => p.life > 0);
+
+  return true;
+}
+
+// ── loop ──────────────────────────────────────────────────────────────────────
+function loop() {
+  if (!game.active) return;
+  if (!update()) return;
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ── input ─────────────────────────────────────────────────────────────────────
+function getCanvasPos(e) {
+  const r = canvas.getBoundingClientRect();
+  const src = e.touches ? e.touches[0] : e;
+  return { x: src.clientX - r.left, y: src.clientY - r.top };
+}
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const { x, y } = getCanvasPos(e);
+  hitBall(x, y);
+});
+
+startBtn.addEventListener('click', startGame);
+startBtn.addEventListener('touchend', e => { e.preventDefault(); startGame(); });
+
+window.addEventListener('resize', () => { resize(); initStars(); });
+
+// ── init ──────────────────────────────────────────────────────────────────────
+resize();
+initStars();
+bestEl.textContent = game.best;
+
+// idle animation on start screen
+(function idleLoop() {
+  if (game.active) return;
+  draw();
+  requestAnimationFrame(idleLoop);
+})();
+</script>
+</body>
+</html>
